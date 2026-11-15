@@ -2,11 +2,12 @@ import AppKit
 import ViewerCore
 
 final class ImageCanvas: NSView {
+    var hasFile: (() -> Bool)?
     var revealFile: (() -> Void)?
     var copyPath: (() -> Void)?
     var trashFile: (() -> Void)?
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard image != nil else { return nil }
+        guard image != nil, hasFile?() == true else { return nil }
         let menu = NSMenu()
         for (title, action) in [("Zobrazit ve Finderu", #selector(contextReveal)), ("Kopírovat cestu", #selector(contextCopy)), ("Přesunout do koše…", #selector(contextTrash))] {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: ""); item.target = self
@@ -32,7 +33,7 @@ final class ImageCanvas: NSView {
     var viewChanged: (() -> Void)?
     var dropFile: ((URL) -> Void)?
     var image: NSImage? { didSet { needsDisplay = true } }
-    var message = "Otevřete obrázek" { didSet { needsDisplay = true } }
+    var message = "Otevřete obrázek (⌘O) nebo ho vložte (⌘V)" { didSet { needsDisplay = true } }
     private var scrollTotal: CGFloat = 0
     private var lastNavigation: TimeInterval = 0
     private var lastScroll: TimeInterval = 0

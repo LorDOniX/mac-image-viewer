@@ -109,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         item("Obnovit původní obrázek", #selector(ViewerWindowController.resetEdits), in: editMenu)
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Kopírovat", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        item("Vložit obrázek ze schránky", #selector(ViewerWindowController.pasteImage), key: "v", in: editMenu)
         item("Kopírovat EXIF jako JSON", #selector(ViewerWindowController.copyExifJSON), key: "c", modifiers: [.command, .shift], in: editMenu)
         let selectAll = editMenu.addItem(withTitle: "Vybrat vše", action: #selector(selectAllItems(_:)), keyEquivalent: "a")
         selectAll.target = self

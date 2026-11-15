@@ -44,6 +44,10 @@ public enum ImageExporter {
         // Export starts from the original resolution, independently of the preview,
         // window size, zoom or pan. ImageIO applies the original EXIF orientation.
         let loaded = try LoadedImage(url: source, maxPixelSize: nil)
+        try write(image: loaded, edits: edits, to: destination, format: format, settings: settings, overwrite: overwrite)
+    }
+
+    public static func write(image loaded: LoadedImage, edits: [ImageEdit], to destination: URL, format: ExportFormat, settings: ExportSettings = ExportSettings(), overwrite: Bool = true) throws {
         var image = EditableImage(bitmap: loaded.bitmap, size: loaded.size)
         for edit in edits {
             guard let next = autoreleasepool(invoking: { image.applying(edit) }) else {

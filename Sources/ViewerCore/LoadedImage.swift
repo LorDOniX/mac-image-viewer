@@ -17,10 +17,25 @@ public final class LoadedImage: NSObject {
 
     public func metadataJSON() throws -> String { try MetadataJSON.encode(metadata) }
 
-    public init(url: URL, maxPixelSize: Int? = 6000, preferEmbeddedThumbnail: Bool = false) throws {
+    public convenience init(url: URL, maxPixelSize: Int? = 6000, preferEmbeddedThumbnail: Bool = false) throws {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             throw NSError(domain: "ImageViewer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Soubor nelze přečíst jako obrázek."])
         }
+        let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        try self.init(source: source, name: url.lastPathComponent, bytes: bytes,
+                      maxPixelSize: maxPixelSize, preferEmbeddedThumbnail: preferEmbeddedThumbnail)
+    }
+
+    public convenience init(clipboardData: Data) throws {
+        guard let source = CGImageSourceCreateWithData(clipboardData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            throw NSError(domain: "ImageViewer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Data ze schránky nelze přečíst jako obrázek."])
+        }
+        try self.init(source: source, name: "Obrázek ze schránky", bytes: clipboardData.count,
+                      maxPixelSize: nil, preferEmbeddedThumbnail: false)
+    }
+
+    private init(source: CGImageSource, name: String, bytes: Int?, maxPixelSize: Int?,
+                 preferEmbeddedThumbnail: Bool) throws {
         let identifier = CGImageSourceGetType(source) as String? ?? ""
         let names = ["public.jpeg": "JPEG", "public.png": "PNG", "public.tiff": "TIFF",
                      "public.heic": "HEIC", "public.heif": "HEIF", "org.webmproject.webp": "WebP",
@@ -45,8 +60,8 @@ public final class LoadedImage: NSObject {
         let height = (properties[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? Double(bitmap.height)
         let orientation = (properties[kCGImagePropertyOrientation as String] as? NSNumber)?.intValue ?? 1
         self.size = (5...8).contains(orientation) ? NSSize(width: height, height: width) : NSSize(width: width, height: height)
-        var lines = [url.lastPathComponent, "", "Rozměry: \(Int(width)) × \(Int(height)) px"]
-        if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+        var lines = [name, "", "Rozměry: \(Int(width)) × \(Int(height)) px"]
+        if let bytes {
             lines.append("Velikost: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))")
         }
         let exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
@@ -66,7 +81,7 @@ public final class LoadedImage: NSObject {
             add("ISO", iso.map { $0.stringValue }.joined(separator: ", "))
         }
         if let focal = exif[kCGImagePropertyExifFocalLength as String] { add("Ohnisko", "\(focal) mm") }
-        if exif.isEmpty { lines.append("\nSoubor neobsahuje EXIF.") }
+        if exif.isEmpty { lines.append("\nObrázek neobsahuje EXIF.") }
         lines += ["", "VŠECHNA METADATA", ""]
         func flatten(_ dictionary: [String: Any], indent: String = "") {
             for key in dictionary.keys.sorted() {

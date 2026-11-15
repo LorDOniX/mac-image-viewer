@@ -34,6 +34,25 @@ final class AdvancedExportTests: XCTestCase {
         return try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
     }
 
+    func testClipboardBytesExportWithEditsAfterOriginalFileIsGone() throws {
+        let input = try source("clipboard.jpg", metadata: true)
+        let clipboardData = try Data(contentsOf: input)
+        try FileManager.default.removeItem(at: input)
+        let image = try LoadedImage(clipboardData: clipboardData)
+        XCTAssertEqual(image.size, CGSize(width: 40, height: 80))
+        XCTAssertEqual(image.fileType, "JPEG")
+
+        let output = folder.appendingPathComponent("pasted.png")
+        try ImageExporter.write(image: image, edits: [.rotateLeft], to: output, format: .png)
+        let saved = try LoadedImage(url: output)
+        XCTAssertEqual(saved.size, CGSize(width: 80, height: 40))
+        XCTAssertEqual(saved.fileType, "PNG")
+    }
+
+    func testClipboardRejectsInvalidImageData() {
+        XCTAssertThrowsError(try LoadedImage(clipboardData: Data("Plain text".utf8)))
+    }
+
     func testPreservedEXIFHasCorrectOutputOrientationAndDimensions() throws {
         let input = try source("camera.jpg", metadata: true)
         let output = folder.appendingPathComponent("kept.jpg")

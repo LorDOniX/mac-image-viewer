@@ -77,6 +77,7 @@ defaults read cz.romanmakudera.imageviewer
 | Skutečná velikost | ⌘0 |
 | Přizpůsobit oknu | Checkbox v liště nebo ⌘9 |
 | Uložit aktuální podobu jako… | ⌘S nebo Soubor → Uložit jako… |
+| Vložit obrázek ze schránky | ⌘V nebo Úpravy → Vložit obrázek ze schránky |
 | Porovnat s originálem | Podržet B, uvolnit pro návrat |
 | Přesunout do koše | ⌘⌫ nebo kontextové menu obrázku |
 | Vrátit poslední obrázek z koše | ⌘⇧Z nebo Soubor → Vrátit poslední obrázek z koše |
@@ -114,7 +115,9 @@ Menu **Úpravy** obsahuje rotace o 90°, vodorovné a svislé převrácení a ob
 
 ## Uložení
 
-**Soubor → Uložit jako… (⌘S)** otevře systémový dialog s výběrem místa, názvu a formátu. V nabídce **Formát** jsou PNG, JPEG, TIFF a HEIC podle dostupnosti systémového encoderu. Přípona se přizpůsobuje zvolenému formátu. Výchozí název končí `-upraveno`, takže se obvykle uloží nová kopie. Nahrazení existujícího souboru potvrzuje systémový dialog.
+Pomocí **⌘V** vložíte zkopírovaný obrázek nebo snímek obrazovky uložený do schránky. Vložený obrázek můžete upravit a uložit přes **⌘S**. Před otevřením jiného obrázku, dalším vložením nebo zavřením aplikace se zobrazí dotaz na uložení, pokud obrázek nebo jeho úpravy ještě nejsou uložené.
+
+**Soubor → Uložit jako… (⌘S)** otevře systémový dialog s výběrem místa, názvu a formátu. V nabídce **Formát** jsou PNG, JPEG, TIFF a HEIC podle dostupnosti systémového encoderu. Přípona se přizpůsobuje zvolenému formátu. U otevřeného souboru končí výchozí název na `-upraveno`. Pro vložený obrázek se nabídne název `Obrázek ze schránky.png`. Nahrazení existujícího souboru potvrzuje systémový dialog.
 
 Ukládání znovu načte originál v plném rozlišení a použije potvrzené rotace, převrácení, výřezy a změny rozměrů. Zoom, posun a velikost okna výstup nemění. Rozpracovaný výřez je nejprve nutné potvrdit nebo zrušit. PNG a TIFF uchovávají průhlednost; JPEG ji nahradí bílým pozadím. Kvalitu JPEG/HEIC lze nastavit posuvníkem (10–100 %, výchozí 90 %). Volba **Zachovat EXIF a další metadata** uchová podporované EXIF/TIFF/IPTC údaje; orientace a rozměry se přepočítají podle výsledku. Zaškrtnuté **Vynechat GPS souřadnice** odstraní GPS sekci. Obě volby jsou při otevření dialogu zapnuté. Soubor se nejprve celý zakóduje v paměti a poté atomicky zapíše; chyba kódování nepoškodí existující cíl. Po nahrazení právě prohlíženého originálu se znovu načte uložená verze, aby se úpravy nepoužily dvakrát.
 

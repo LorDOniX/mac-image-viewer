@@ -2,6 +2,14 @@ import AppKit
 import ViewerCore
 
 final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
+    private struct ClipboardImage {
+        static let name = "Obrázek ze schránky"
+        let original: LoadedImage
+        var edits: [ImageEdit] = []
+        var savedEdits: [ImageEdit]?
+        var isUnsaved: Bool { savedEdits != edits }
+    }
+
     private let canvas = ImageCanvas()
     private let gallery = GalleryView()
     private let galleryButton = NSButton(title: "Galerie", target: nil, action: nil)
@@ -12,7 +20,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private let copyExifButton = NSButton(title: "Kopírovat EXIF jako JSON", target: nil, action: nil)
     private var currentMetadata: LoadedImage?
     private let infoText = NSTextView()
-    private let status = NSTextField(labelWithString: "Otevřete obrázek pomocí ⌘O nebo jej přetáhněte do okna")
+    private let status = NSTextField(labelWithString: "Otevřete obrázek (⌘O) nebo ho vložte ze schránky (⌘V)")
     private let previous = NSButton()
     private let next = NSButton()
     private let fitCheckbox = NSButton(checkboxWithTitle: "Přizpůsobit oknu", target: nil, action: nil)
@@ -37,6 +45,8 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private var loadingImage = false
     private var exporting = false
     private var savedEdits: [URL: [ImageEdit]] = [:]
+    private var clipboardImage: ClipboardImage?
+    private var pasteGeneration = UUID()
     private var leavePromptVisible = false
     private var closingApproved = false
     private var slideTimer: Timer?
@@ -71,6 +81,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         canvas.navigate = { [weak self] in self?.navigate($0) }
         canvas.showInfo = { [weak self] in self?.toggleInfo() }
         canvas.dropFile = { [weak self] in self?.open($0) }
+        canvas.hasFile = { [weak self] in self?.actionURLs.isEmpty == false }
         canvas.edit = { [weak self] in self?.performEdit($0) }
         canvas.viewChanged = { [weak self] in self?.updateViewControls() }
         gallery.selectImage = { [weak self] selected in
@@ -251,24 +262,29 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         }
     }
 
-    @objc func saveAs() {
-        guard !exporting, canvas.image != nil, !canvas.cropping, files.indices.contains(index), let window else { return }
+    @objc func saveAs() { presentSavePanel { _ in } }
+
+    private func presentSavePanel(requireConfirmedCrop: Bool = true, completion: @escaping (Bool) -> Void) {
+        let source = files.indices.contains(index) ? files[index] : nil
+        let pasted = clipboardImage
+        guard !exporting, (!requireConfirmedCrop || canvas.image != nil && !canvas.cropping),
+              source != nil || pasted != nil, let window, window.attachedSheet == nil else { completion(false); return }
         stopSlideshow()
-        let source = files[index]
-        let history = edits[source] ?? []
+        let history = currentEdits
         let panel = NSSavePanel()
         panel.title = "Uložit aktuální podobu obrázku"
         panel.prompt = "Uložit"
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.allowsOtherFileTypes = false
-        panel.directoryURL = source.deletingLastPathComponent()
-        panel.nameFieldStringValue = source.deletingPathExtension().lastPathComponent + "-upraveno.png"
+        panel.directoryURL = source?.deletingLastPathComponent()
+        panel.nameFieldStringValue = source.map { $0.deletingPathExtension().lastPathComponent + "-upraveno.png" }
+            ?? ClipboardImage.name + ".png"
         let options = ExportOptionsView(panel: panel)
         panel.accessoryView = options
         panel.beginSheetModal(for: window) { [weak self] response in
             panel.orderOut(nil)
-            guard let self, response == .OK, let destination = panel.url else { return }
+            guard let self, response == .OK, let destination = panel.url else { completion(false); return }
             let format = options.format
             let settings = options.settings
             self.exporting = true
@@ -282,7 +298,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
             label.frame = NSRect(x: 64, y: 32, width: 280, height: 20)
             progress.contentView?.addSubview(spinner)
             progress.contentView?.addSubview(label)
-            window.beginSheet(progress)
+            DispatchQueue.main.async { window.beginSheet(progress) }
             self.cancelPreviewWork()
             let previewQueue = self.queue
             let fastQueue = self.quickQueue, neighborQueue = self.preloadQueue
@@ -293,7 +309,13 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
                 previewQueue.waitUntilAllOperationsAreFinished()
                 fastQueue.waitUntilAllOperationsAreFinished()
                 neighborQueue.waitUntilAllOperationsAreFinished()
-                let result = Result { try ImageExporter.write(source: source, edits: history, to: destination, format: format, settings: settings) }
+                let result = Result {
+                    if let source {
+                        try ImageExporter.write(source: source, edits: history, to: destination, format: format, settings: settings)
+                    } else if let pasted {
+                        try ImageExporter.write(image: pasted.original, edits: history, to: destination, format: format, settings: settings)
+                    }
+                }
                 DispatchQueue.main.async {
                     window.endSheet(progress)
                     progress.orderOut(nil)
@@ -301,14 +323,22 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
                     self.updateViewControls()
                     switch result {
                     case .success:
-                        if self.edits[source] == history { self.savedEdits[source] = history }
-                        self.didExport(source: source, destination: destination)
+                        if let source {
+                            if self.edits[source] == history { self.savedEdits[source] = history }
+                            self.didExport(source: source, destination: destination)
+                        } else {
+                            self.clipboardImage?.savedEdits = history
+                            self.status.stringValue = "\(ClipboardImage.name)  ·  Uloženo: \(destination.lastPathComponent)"
+                            self.status.toolTip = destination.path
+                        }
+                        DispatchQueue.main.async { completion(true) }
                     case .failure(let error):
                         let alert = NSAlert()
                         alert.messageText = "Obrázek se nepodařilo uložit"
                         alert.informativeText = error.localizedDescription
                         alert.alertStyle = .warning
-                        alert.beginSheetModal(for: window)
+                        DispatchQueue.main.async { alert.beginSheetModal(for: window) }
+                        completion(false)
                     }
                 }
             }
@@ -361,6 +391,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     func open(_ url: URL) {
         guard url.isFileURL else { return }
+        pasteGeneration = UUID()
         let url = ImageFolder.canonicalURL(url)
         stopSlideshow()
         prepareToLeave { [weak self] allowed in
@@ -368,14 +399,62 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         }
     }
 
-    private func openConfirmed(_ url: URL) {
+    @objc func pasteImage() {
+        guard !exporting, !leavePromptVisible, window?.attachedSheet == nil else { return }
+        let token = UUID()
+        pasteGeneration = token
+        let pasteboard = NSPasteboard.general
+        let preferred: [NSPasteboard.PasteboardType] = [.png, NSPasteboard.PasteboardType("public.jpeg"), .tiff]
+        let supported = Set(ImageFolder.supportedTypes.map { NSPasteboard.PasteboardType($0.identifier) })
+        let available = pasteboard.types ?? []
+        let imageTypes = preferred.filter { available.contains($0) }
+            + available.filter { supported.contains($0) && !preferred.contains($0) }
+        let candidates = imageTypes.compactMap { pasteboard.data(forType: $0) }
+        guard !candidates.isEmpty else {
+            report("Ve schránce není obrázek", "Zkopírujte obrázek nebo pořiďte snímek obrazovky do schránky a zkuste to znovu.")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var image: LoadedImage?
+            for data in candidates {
+                image = try? LoadedImage(clipboardData: data)
+                if image != nil { break }
+            }
+            let decodedImage = image
+            DispatchQueue.main.async {
+                guard let self, self.pasteGeneration == token, self.window?.isVisible == true else { return }
+                guard let decodedImage else {
+                    self.report("Obrázek se nepodařilo vložit", "Data ve schránce jsou poškozená nebo mají nepodporovaný formát.")
+                    return
+                }
+                self.prepareToLeave { [weak self] allowed in
+                    guard let self, allowed, self.pasteGeneration == token else { return }
+                    self.clearImageSource()
+                    self.clipboardImage = ClipboardImage(original: decodedImage)
+                    self.displayCurrent()
+                }
+            }
+        }
+    }
+
+    private func clearImageSource() {
         setGalleryVisible(false)
         gallery.invalidateThumbnails()
         cancelPreviewWork()
         folderQueue.cancelAllOperations()
+        generation = UUID()
+        folderGeneration = UUID()
+        pasteGeneration = UUID()
+        scanningFolder = false
         cache.removeAllObjects()
         edits.removeAll(); savedEdits.removeAll()
+        clipboardImage = nil
         folderReadWarning = nil
+        files.removeAll(); index = 0
+    }
+
+    private func openConfirmed(_ url: URL) {
+        clearImageSource()
         files = [url]; index = 0
         let folderToken = UUID()
         folderGeneration = folderToken
@@ -432,6 +511,10 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     private func displayCurrent(folderWarning: String? = nil, resetViewport: Bool = true, keepVisible: Bool = false) {
+        if let clipboardImage {
+            displayClipboardImage(clipboardImage, resetViewport: resetViewport)
+            return
+        }
         guard files.indices.contains(index) else { return }
         cancelPreviewWork()
         let token = UUID()
@@ -531,6 +614,70 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         enqueue(on: queue, limit: requested, final: true)
     }
 
+    private func displayClipboardImage(_ pasted: ClipboardImage, resetViewport: Bool) {
+        cancelPreviewWork()
+        let token = UUID()
+        generation = token
+        loadingImage = true
+        canvas.cancelCrop()
+        canvas.endComparison()
+        canvas.image = nil
+        canvas.message = "Načítání…"
+        if resetViewport { canvas.resetViewport() }
+        let original = pasted.original
+        currentMetadata = original
+        currentSize = nil
+        imageDetails.stringValue = ""
+        infoText.string = original.details
+        copyExifButton.title = "Kopírovat EXIF jako JSON"
+        copyExifButton.isEnabled = true
+        window?.representedURL = nil
+        window?.title = ClipboardImage.name
+        status.stringValue = ClipboardImage.name + (pasted.isUnsaved ? "  ·  neuloženo" : "")
+        status.toolTip = nil
+        updateButtons()
+        window?.makeFirstResponder(canvas)
+
+        func present(_ image: EditableImage) {
+            loadingImage = false
+            currentSize = image.size
+            canvas.originalImage = NSImage(cgImage: original.bitmap, size: original.size)
+            canvas.image = NSImage(cgImage: image.bitmap, size: image.size)
+            imageDetails.stringValue = "\(Int(image.size.width)) × \(Int(image.size.height)) px · \(original.fileType)"
+            imageDetails.toolTip = "Aktuální rozměry po úpravách. Formát ve schránce: \(original.fileType)."
+            updateViewControls()
+        }
+
+        let originalImage = EditableImage(bitmap: original.bitmap, size: original.size)
+        guard !pasted.edits.isEmpty else { present(originalImage); return }
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [self, weak operation] in
+            guard operation?.isCancelled == false else { return }
+            var image = originalImage
+                let result = Result {
+                for edit in pasted.edits {
+                    guard operation?.isCancelled == false else { throw CocoaError(.userCancelled) }
+                    guard let edited = autoreleasepool(invoking: { image.applying(edit) }) else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    image = edited
+                }
+                return image
+            }
+            DispatchQueue.main.async { [weak self, operation] in
+                guard let self, self.generation == token, operation?.isCancelled == false else { return }
+                switch result {
+                case .success(let image): present(image)
+                case .failure(let error):
+                    self.loadingImage = false
+                    self.canvas.message = "Obrázek nelze zobrazit"
+                    self.infoText.string += "\n\n" + error.localizedDescription
+                }
+            }
+        }
+        queue.addOperation(operation)
+    }
+
     private func preloadNeighbors() {
         guard !galleryVisible, !exporting else { return }
         let cache = self.cache
@@ -574,7 +721,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private func updateViewControls() {
         fitCheckbox.state = canvas.fitToScreen ? .on : .off
         zoomLabel.stringValue = "\(Int((canvas.displayScale * 100).rounded())) %"
-        guard !galleryVisible, !exporting, !refiningImage, !loadingImage, canvas.image != nil,
+        guard clipboardImage == nil, !galleryVisible, !exporting, !refiningImage, !loadingImage, canvas.image != nil,
               let currentMetadata, !currentMetadata.satisfies(pixelLimit: desiredPreviewPixels) else { return }
         let token = generation
         DispatchQueue.main.async { [weak self] in
@@ -583,12 +730,24 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         }
     }
 
+    private var currentEdits: [ImageEdit] {
+        if let clipboardImage { return clipboardImage.edits }
+        return files.indices.contains(index) ? edits[files[index]] ?? [] : []
+    }
+
+    private func replaceCurrentEdits(_ history: [ImageEdit], resetViewport: Bool = false) {
+        guard !exporting else { return }
+        if clipboardImage != nil { clipboardImage?.edits = history }
+        else if files.indices.contains(index) { edits[files[index]] = history }
+        else { return }
+        displayCurrent(resetViewport: resetViewport)
+    }
+
     private func performEdit(_ edit: ImageEdit) {
-        guard !exporting, !canvas.isComparing, canvas.image != nil, files.indices.contains(index) else { return }
+        guard !exporting, !canvas.isComparing, canvas.image != nil else { return }
         stopSlideshow()
         canvas.cancelCrop()
-        edits[files[index], default: []].append(edit)
-        displayCurrent(resetViewport: false)
+        replaceCurrentEdits(currentEdits + [edit])
     }
 
     @objc func rotateLeft() { performEdit(.rotateLeft) }
@@ -616,14 +775,11 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     @objc func confirmCrop() { canvas.confirmCrop() }
     @objc func cancelCrop() { canvas.cancelCrop() }
     @objc func resetEdits() {
-        guard files.indices.contains(index) else { return }
-        edits[files[index]] = nil
-        displayCurrent()
+        replaceCurrentEdits([], resetViewport: true)
     }
     @objc func undoEdit() {
-        guard files.indices.contains(index), edits[files[index]]?.isEmpty == false else { return }
-        edits[files[index]]?.removeLast()
-        displayCurrent(resetViewport: false)
+        guard !currentEdits.isEmpty else { return }
+        replaceCurrentEdits(Array(currentEdits.dropLast()))
     }
     @objc func zoomIn() { canvas.zoom(by: 1.25); window?.makeFirstResponder(canvas) }
     @objc func zoomOut() { canvas.zoom(by: 0.8); window?.makeFirstResponder(canvas) }
@@ -656,6 +812,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(pasteImage) { return !exporting && !leavePromptVisible && window?.attachedSheet == nil }
         if menuItem.action == #selector(toggleGallery) {
             menuItem.state = galleryVisible ? .on : .off
             return !files.isEmpty && !exporting
@@ -679,7 +836,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
             return true
         }
         if menuItem.action == #selector(undoEdit) || menuItem.action == #selector(resetEdits) {
-            return files.indices.contains(index) && edits[files[index]]?.isEmpty == false
+            return !currentEdits.isEmpty
         }
         if menuItem.action == #selector(confirmCrop) || menuItem.action == #selector(cancelCrop) {
             return canvas.cropping
@@ -708,19 +865,25 @@ extension ViewerWindowController {
         stopSlideshow()
         guard !exporting, !leavePromptVisible, let window, window.attachedSheet == nil else { completion(false); return }
         let dirty = unsavedURLs
-        guard !dirty.isEmpty else { completion(true); return }
+        let unsavedPaste = clipboardImage?.isUnsaved == true
+        guard unsavedPaste || !dirty.isEmpty else { completion(true); return }
         leavePromptVisible = true
         let alert = NSAlert()
-        alert.messageText = "Neuložené úpravy"
-        alert.informativeText = "Změny obsahuje \(dirty.count) obrázků. Chcete je uložit před pokračováním?\n\n" + dirty.prefix(5).map(\.lastPathComponent).joined(separator: "\n")
-        alert.addButton(withTitle: "Uložit vše…")
+        alert.messageText = unsavedPaste ? "Neuložený obrázek ze schránky" : "Neuložené úpravy"
+        alert.informativeText = unsavedPaste
+            ? "Chcete vložený obrázek uložit před pokračováním?"
+            : "Změny obsahuje \(dirty.count) obrázků. Chcete je uložit před pokračováním?\n\n" + dirty.prefix(5).map(\.lastPathComponent).joined(separator: "\n")
+        alert.addButton(withTitle: unsavedPaste ? "Uložit…" : "Uložit vše…")
         alert.addButton(withTitle: "Zahodit změny")
         alert.addButton(withTitle: "Zrušit")
         alert.beginSheetModal(for: window) { [self] response in
             alert.window.orderOut(nil)
             leavePromptVisible = false
             if response == .alertFirstButtonReturn {
-                chooseBatchExport(dirty) { completion($0) }
+                DispatchQueue.main.async {
+                    if unsavedPaste { self.presentSavePanel(requireConfirmedCrop: false, completion: completion) }
+                    else { self.chooseBatchExport(dirty, completion: completion) }
+                }
             } else if response == .alertSecondButtonReturn {
                 edits.removeAll(); savedEdits.removeAll(); completion(true)
             } else { completion(false) }
@@ -728,6 +891,7 @@ extension ViewerWindowController {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        pasteGeneration = UUID()
         if closingApproved { return true }
         prepareToLeave { [weak self] allowed in
             guard let self, allowed else { return }
@@ -973,7 +1137,8 @@ extension ViewerWindowController {
     @objc func restoreFromTrash() {
         guard !exporting, let last = trashHistory.last, window?.attachedSheet == nil else { return }
         stopSlideshow()
-        let sameFolder = files.isEmpty || files.first.map { ImageFolder.canonicalURL($0.deletingLastPathComponent()) } == ImageFolder.canonicalURL(last.original.deletingLastPathComponent())
+        let sameFolder = clipboardImage == nil && (files.isEmpty ||
+            files.first.map { ImageFolder.canonicalURL($0.deletingLastPathComponent()) } == ImageFolder.canonicalURL(last.original.deletingLastPathComponent()))
         if sameFolder { restoreLastTrash(switchFolder: false) }
         else {
             prepareToLeave { [weak self] allowed in
