@@ -39,6 +39,24 @@ final class ImageExporterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: input), original)
     }
 
+    func testMovedFixedAspectCropMatchesPreviewAndExport() throws {
+        let input = try source(width: 301, height: 203)
+        let preview = try LoadedImage(url: input, maxPixelSize: 64)
+        let size = preview.size
+        let box = CropSelection.rect(from: .zero, to: CGPoint(x: 183, y: 121), within: size, aspect: .sixteenNine)
+        let moved = CropSelection.moved(box, by: CGPoint(x: 73, y: 54), within: size)
+        let edit = ImageEdit.crop(CGRect(x: moved.minX / size.width, y: moved.minY / size.height,
+                                         width: moved.width / size.width, height: moved.height / size.height))
+        let edited = try XCTUnwrap(EditableImage(bitmap: preview.bitmap, size: size).applying(edit))
+        XCTAssertEqual(edited.size, moved.size)
+        let output = folder.appendingPathComponent("crop.png")
+        try ImageExporter.write(source: input, edits: [edit], to: output, format: .png)
+        let saved = try LoadedImage(url: output, maxPixelSize: nil)
+        XCTAssertEqual(saved.bitmap.width, 176)
+        XCTAssertEqual(saved.bitmap.height, 99)
+        XCTAssertEqual(saved.size, edited.size)
+    }
+
     func testExportUsesFullResolutionInsteadOf6000PixelPreview() throws {
         let input = try source(width: 6002, height: 2)
         XCTAssertEqual(try LoadedImage(url: input).bitmap.width, 6000)

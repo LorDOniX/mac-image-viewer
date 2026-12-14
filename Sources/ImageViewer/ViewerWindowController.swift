@@ -36,7 +36,16 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private var folderReadWarning: String?
     private var refiningImage = false
     private let cache = NSCache<NSURL, LoadedImage>()
+    // allFiles retains the entire open set in gallery order; files drives both the grid and navigation.
+    private var allFiles: [URL] = []
+    private var directory: URL?
+    private var collectionID = UUID()
+    private var sortOperation: Operation?
     private var files: [URL] = []
+    private let search = NSSearchField()
+    private let orderPicker = NSPopUpButton()
+    private let compareButton = NSButton(title: "Porovnat dvě fotky", target: nil, action: nil)
+    private let galleryTools = NSStackView()
     private var index = 0
     private var generation = UUID()
     private var infoVisible = false
@@ -55,7 +64,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     private let selectionToggle = NSButton(checkboxWithTitle: "Výběr více", target: nil, action: nil)
     private let selectAllButton = NSButton(title: "Vybrat vše", target: nil, action: nil)
     private let batchButton = NSButton(title: "Operace…", target: nil, action: nil)
-    private var trashHistory: [(original: URL, trashed: URL, edits: [ImageEdit], saved: [ImageEdit]?)] = []
+    private var trashHistory: [(collection: UUID, original: URL, trashed: URL, edits: [ImageEdit], saved: [ImageEdit]?)] = []
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
@@ -77,10 +86,13 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         folderQueue.maxConcurrentOperationCount = 1
         folderQueue.qualityOfService = .utility
         cache.totalCostLimit = 192 * 1024 * 1024
+        let dropView = FileDropView()
+        dropView.registerForDraggedTypes([.fileURL])
+        dropView.openFiles = { [weak self] in self?.open($0) }
+        window.contentView = dropView
         buildContent()
         canvas.navigate = { [weak self] in self?.navigate($0) }
         canvas.showInfo = { [weak self] in self?.toggleInfo() }
-        canvas.dropFile = { [weak self] in self?.open($0) }
         canvas.hasFile = { [weak self] in self?.actionURLs.isEmpty == false }
         canvas.edit = { [weak self] in self?.performEdit($0) }
         canvas.viewChanged = { [weak self] in self?.updateViewControls() }
@@ -108,7 +120,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
             default: break
             }
         }
-        gallery.closeGallery = { [weak self] in self?.setGalleryVisible(false) }
+        gallery.closeGallery = { [weak self] in self?.toggleGallery() }
         window.makeFirstResponder(canvas)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -125,7 +137,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         guard let content = window?.contentView else { return }
         content.wantsLayer = true
         content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        let open = button("folder", label: "Otevřít obrázek (⌘O)", action: #selector(chooseFile))
+        let open = button("folder", label: "Otevřít obrázky nebo složku (⌘O)", action: #selector(chooseFile))
         previous.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Předchozí obrázek")
         previous.target = self; previous.action = #selector(goPrevious); previous.bezelStyle = .texturedRounded
         previous.toolTip = "Předchozí obrázek (←)"
@@ -153,6 +165,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         imageDetails.setContentCompressionResistancePriority(.required, for: .horizontal)
         imageDetails.setAccessibilityLabel("Rozměry obrázku a typ souboru")
         gallerySize.target = self; gallerySize.action = #selector(changeGallerySize)
+        gallerySize.setAccessibilityLabel("Velikost náhledů")
         gallerySize.toolTip = "Velikost náhledů galerie"
         gallerySize.doubleValue = preferences.galleryThumbnailSize
         gallerySize.widthAnchor.constraint(equalToConstant: 90).isActive = true
@@ -206,7 +219,21 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         ])
         infoPanel.isHidden = !infoVisible
         gallery.isHidden = true
-        for view in [canvas, infoPanel, gallery, bar] {
+        search.placeholderString = "Hledat podle názvu"
+        search.setAccessibilityLabel("Hledat podle názvu")
+        search.sendsSearchStringImmediately = true
+        search.target = self
+        search.action = #selector(changeFilter)
+        orderPicker.addItems(withTitles: ["Název (A–Z)", "Pořízení (nejnovější)", "Velikost (největší)"])
+        orderPicker.setAccessibilityLabel("Řadit obrázky")
+        orderPicker.target = self
+        orderPicker.action = #selector(changeOrder)
+        compareButton.target = self
+        compareButton.action = #selector(compareSelected)
+        for control in [search, orderPicker, compareButton] { galleryTools.addArrangedSubview(control) }
+        galleryTools.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        galleryTools.isHidden = true
+        for view in [canvas, infoPanel, gallery, galleryTools, bar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -217,7 +244,9 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
             canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor), canvas.topAnchor.constraint(equalTo: content.topAnchor),
             canvas.bottomAnchor.constraint(equalTo: bar.topAnchor), canvas.trailingAnchor.constraint(equalTo: infoPanel.leadingAnchor),
             gallery.leadingAnchor.constraint(equalTo: content.leadingAnchor), gallery.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            gallery.topAnchor.constraint(equalTo: content.topAnchor), gallery.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            galleryTools.leadingAnchor.constraint(equalTo: content.leadingAnchor), galleryTools.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            galleryTools.topAnchor.constraint(equalTo: content.topAnchor), galleryTools.heightAnchor.constraint(equalToConstant: 40),
+            gallery.topAnchor.constraint(equalTo: galleryTools.bottomAnchor), gallery.bottomAnchor.constraint(equalTo: bar.topAnchor),
             infoPanel.trailingAnchor.constraint(equalTo: content.trailingAnchor), infoPanel.topAnchor.constraint(equalTo: content.topAnchor),
             infoPanel.bottomAnchor.constraint(equalTo: bar.topAnchor), infoWidth!
         ])
@@ -233,6 +262,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func setGalleryVisible(_ visible: Bool) {
         if visible { stopSlideshow() }
+        galleryTools.isHidden = !visible
         galleryVisible = visible
         galleryButton.state = visible ? .on : .off
         previous.isHidden = visible; next.isHidden = visible
@@ -349,18 +379,14 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         gallery.invalidateThumbnails()
         let destinationPath = ImageFolder.canonicalURL(destination)
         // Invalidate edited previews if an existing file was explicitly replaced.
-        for url in files where ImageFolder.canonicalURL(url) == destinationPath {
+        for url in allFiles where ImageFolder.canonicalURL(url) == destinationPath {
             cache.removeObject(forKey: url as NSURL)
             edits[url] = nil
             savedEdits[url] = nil
         }
         guard files.indices.contains(index) else { return }
         let current = files[index]
-        if let refreshed = try? ImageFolder.images(beside: current), let position = refreshed.firstIndex(of: current) {
-            files = refreshed
-            index = position
-            updateButtons()
-        }
+        refreshCollection()
         if ImageFolder.canonicalURL(current) == destinationPath {
             // Reload the saved file without applying the same edits a second time.
             displayCurrent()
@@ -373,33 +399,31 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
     @objc func chooseFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ImageFolder.supportedTypes
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
         guard let window else { return }
         panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url else { panel.orderOut(nil); return }
-            self?.openSelectedFile(url, dismissing: panel)
+            let urls = panel.urls
+            panel.orderOut(nil)
+            guard response == .OK else { return }
+            DispatchQueue.main.async { self?.open(urls) }
         }
     }
 
-    private func openSelectedFile(_ url: URL, dismissing panel: NSWindow) {
-        // The completion can run while the panel is still an attached sheet.
-        // Detach it before asking the unsaved-changes guard to open another file.
-        panel.orderOut(nil)
-        DispatchQueue.main.async { [weak self] in self?.open(url) }
-    }
-
-    func open(_ url: URL) {
-        guard url.isFileURL else { return }
+    func open(_ urls: [URL]) {
+        let local = urls.filter(\.isFileURL)
+        guard !local.isEmpty else { return }
         pasteGeneration = UUID()
-        let url = ImageFolder.canonicalURL(url)
-        stopSlideshow()
         prepareToLeave { [weak self] allowed in
-            if allowed { self?.openConfirmed(url) }
+            if allowed { self?.openConfirmed(local) }
         }
     }
 
     @objc func pasteImage() {
+        if galleryVisible, let editor = search.currentEditor() as? NSTextView {
+            editor.paste(nil)
+            return
+        }
         guard !exporting, !leavePromptVisible, window?.attachedSheet == nil else { return }
         let token = UUID()
         pasteGeneration = token
@@ -450,52 +474,118 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate, NSMenu
         edits.removeAll(); savedEdits.removeAll()
         clipboardImage = nil
         folderReadWarning = nil
+        sortOperation?.cancel()
+        directory = nil
+        collectionID = UUID()
+        allFiles.removeAll()
+        search.stringValue = ""
+        orderPicker.selectItem(at: 0)
         files.removeAll(); index = 0
     }
 
-    private func openConfirmed(_ url: URL) {
+    private func openConfirmed(_ inputs: [URL], restoredEdits: [ImageEdit] = [], restoredSaved: [ImageEdit]? = nil) {
         clearImageSource()
-        files = [url]; index = 0
-        let folderToken = UUID()
-        folderGeneration = folderToken
+        let first = ImageFolder.canonicalURL(inputs[0])
+        let single = inputs.count == 1
+        let isDirectory = single && (try? first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        let singleFile = single && !isDirectory
+        directory = single ? (isDirectory ? first : first.deletingLastPathComponent()) : nil
         scanningFolder = true
-        // Display the chosen file immediately; listing a large or remote folder
-        // must not postpone the first visible preview.
-        displayCurrent()
+        if singleFile {
+            // Keep the first preview independent of a potentially slow directory listing.
+            if !restoredEdits.isEmpty { edits[first] = restoredEdits }
+            savedEdits[first] = restoredSaved
+            files = [first]
+            allFiles = files
+            displayCurrent()
+        } else {
+            clearDetail(message: "Načítání obrázků…")
+            setGalleryVisible(true)
+        }
+        let folderToken = folderGeneration
         let operation = BlockOperation()
         operation.addExecutionBlock { [weak self, weak operation] in
             guard operation?.isCancelled == false else { return }
-            let result = Result { try ImageFolder.images(beside: url) }
-            guard operation?.isCancelled == false else { return }
+            let result = Result { try singleFile ? ImageFolder.images(beside: first) : ImageFolder.selection(inputs) }
             DispatchQueue.main.async { [weak self, operation] in
                 guard let self, self.folderGeneration == folderToken, operation?.isCancelled == false else { return }
                 self.scanningFolder = false
                 switch result {
                 case .success(var images):
-                    if !images.contains(url) { images.append(url) }
-                    let current = self.files.indices.contains(self.index) ? self.files[self.index] : url
-                    let selection = Set(self.gallery.selectedIndices.filter { self.files.indices.contains($0) }.map { self.files[$0] })
-                    self.files = images
-                    self.index = images.firstIndex(of: current) ?? images.firstIndex(of: url) ?? 0
-                    if self.galleryVisible {
-                        self.gallery.show(files: images, currentIndex: self.index)
-                        self.gallery.selectImages(at: images.indices.filter { selection.contains(images[$0]) })
-                        self.updateGallerySelection()
-                    } else {
-                        self.status.stringValue = "\(self.index + 1) / \(images.count)  ·  \(current.lastPathComponent)"
-                        if self.edits[current]?.isEmpty == false { self.status.stringValue += "  ·  upraveno" }
-                    }
-                    if !self.refiningImage, self.canvas.image != nil { self.preloadNeighbors() }
+                    if singleFile && !images.contains(first) { images.append(first); images.sort(by: ImageFolder.namePrecedes) }
+                    self.replaceCollection(images)
                 case .failure(let error):
-                    let warning = "Složku nelze procházet: \(error.localizedDescription)"
-                    self.folderReadWarning = warning
-                    self.status.toolTip = warning
-                    if self.currentMetadata != nil { self.infoText.string += "\n\n" + warning }
+                    self.folderReadWarning = error.localizedDescription
+                    self.status.toolTip = error.localizedDescription
+                    if singleFile { self.infoText.string += "\n\n" + error.localizedDescription }
+                    else { self.report("Výběr nelze otevřít", error.localizedDescription) }
                 }
                 self.updateButtons()
+                self.updateGallerySelection()
             }
         }
         folderQueue.addOperation(operation)
+    }
+
+    private func replaceCollection(_ urls: [URL], fallbackIndex: Int = 0) {
+        sortOperation?.cancel()
+        allFiles = urls
+        applyFilter(fallbackIndex: fallbackIndex)
+        if orderPicker.indexOfSelectedItem != GalleryOrder.name.rawValue { changeOrder() }
+    }
+
+    private func refreshCollection() {
+        let urls = directory.flatMap { try? ImageFolder.images(in: $0) } ?? allFiles
+        replaceCollection(urls)
+    }
+
+    @objc private func changeFilter() { applyFilter() }
+
+    private func applyFilter(fallbackIndex: Int = 0) {
+        let current = files.indices.contains(index) ? files[index] : nil
+        let selected = galleryVisible ? Set(actionURLs) : []
+        files = GalleryOrder.matching(search.stringValue, in: allFiles)
+        index = current.flatMap { files.firstIndex(of: $0) } ?? min(fallbackIndex, max(0, files.count - 1))
+        if files.isEmpty {
+            clearDetail(message: allFiles.isEmpty ? "Žádné obrázky" : "Žádné výsledky hledání")
+        } else if files[index] != current {
+            displayCurrent()
+        } else if let current, !galleryVisible {
+            status.stringValue = "\(index + 1) / \(files.count)  ·  \(current.lastPathComponent)" + (currentEdits.isEmpty ? "" : "  ·  upraveno")
+            if !refiningImage { preloadNeighbors() }
+        }
+        if galleryVisible {
+            gallery.show(files: files, currentIndex: index)
+            let remaining = files.indices.filter { selected.contains(files[$0]) }
+            if !remaining.isEmpty { gallery.selectImages(at: remaining) }
+            updateGallerySelection()
+        }
+        updateButtons()
+    }
+
+    @objc private func changeOrder() {
+        sortOperation?.cancel()
+        let order = GalleryOrder(rawValue: orderPicker.indexOfSelectedItem) ?? .name
+        let urls = allFiles
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [weak self, weak operation] in
+            guard let operation, !operation.isCancelled else { return }
+            let sorted = order.sorted(urls) { operation.isCancelled }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !operation.isCancelled else { return }
+                self.allFiles = sorted
+                self.applyFilter()
+            }
+        }
+        sortOperation = operation
+        folderQueue.addOperation(operation)
+    }
+
+    @objc private func compareSelected() {
+        let urls = actionURLs
+        guard galleryVisible, urls.count == 2, let window, window.attachedSheet == nil else { return }
+        let panel = ComparisonPanel(parent: window, first: urls[0], second: urls[1], edits: edits)
+        window.beginSheet(panel) { [weak self] _ in self?.gallery.focus() }
     }
 
     private var desiredPreviewPixels: Int {
@@ -935,7 +1025,12 @@ extension ViewerWindowController {
     private func updateGallerySelection() {
         guard galleryVisible else { return }
         let count = gallery.selectedIndices.count
+        compareButton.isEnabled = count == 2 && !exporting && !scanningFolder
         batchButton.isEnabled = count > 0 && !exporting && !scanningFolder
+        if files.isEmpty && !scanningFolder {
+            status.stringValue = search.stringValue.isEmpty ? "Žádné obrázky" : "Žádné výsledky hledání"
+            return
+        }
         status.stringValue = "Galerie · \(files.count) obrázků · vybráno \(count)" + (scanningFolder ? " · načítám složku…" : "")
     }
     @objc func exportSelected() {
@@ -945,14 +1040,18 @@ extension ViewerWindowController {
         if !urls.isEmpty { chooseBatchExport(urls) { _ in } }
     }
 
-    @objc func selectAllGallery() { _ = selectAllGalleryIfVisible() }
     @discardableResult func selectAllGalleryIfVisible() -> Bool {
-        guard galleryVisible, !exporting, !scanningFolder, window?.attachedSheet == nil else { return false }
+        guard galleryVisible, search.currentEditor() == nil, window?.attachedSheet == nil else { return false }
+        selectAllGallery()
+        return true
+    }
+
+    @objc func selectAllGallery() {
+        guard galleryVisible, !exporting, !scanningFolder else { return }
         selectionToggle.state = .on
         gallery.setSelectionMode(true)
         gallery.selectAllImages()
         gallery.focus()
-        return true
     }
 
     private func chooseBatchExport(_ sources: [URL], completion: @escaping (Bool) -> Void) {
@@ -1005,7 +1104,6 @@ extension ViewerWindowController {
         let histories = edits
         let operations = options.operations, keepOriginalFormat = options.keepOriginalFormat, onlyReduce = options.onlyReduce
         let folder = directory
-        let selectedURLs = Set(gallery.selectedIndices.filter { files.indices.contains($0) }.map { files[$0] })
         let progress = Progress(totalUnitCount: Int64(sources.count))
         let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 430, height: 130), styleMask: [.titled], backing: .buffered, defer: false)
         sheet.title = "Dávkový export"
@@ -1047,19 +1145,7 @@ extension ViewerWindowController {
                 alert.addButton(withTitle: "Hotovo")
                 alert.addButton(withTitle: "Zobrazit ve Finderu")
                 gallery.invalidateThumbnails()
-                if files.indices.contains(index) {
-                    let current = files[index]
-                    if let refreshed = try? ImageFolder.images(beside: current) {
-                        files = refreshed
-                        index = files.firstIndex(of: current) ?? 0
-                        if galleryVisible {
-                            gallery.show(files: files, currentIndex: index)
-                            gallery.selectImages(at: files.indices.filter { selectedURLs.contains(files[$0]) })
-                        }
-                    }
-                }
-                updateButtons()
-                updateGallerySelection()
+                refreshCollection()
                 alert.beginSheetModal(for: window) { response in
                     alert.window.orderOut(nil)
                     if response == .alertSecondButtonReturn { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
@@ -1123,22 +1209,20 @@ extension ViewerWindowController {
                 var trashed: NSURL?
                 try FileManager.default.trashItem(at: source, resultingItemURL: &trashed)
                 if let trashed {
-                    self.trashHistory.append((source, trashed as URL, self.edits[source] ?? [], self.savedEdits[source]))
+                    self.trashHistory.append((self.collectionID, source, trashed as URL, self.edits[source] ?? [], self.savedEdits[source]))
                 }
                 self.edits[source] = nil; self.savedEdits[source] = nil
                 self.cache.removeObject(forKey: source as NSURL)
-                self.files.remove(at: self.index)
-                self.index = min(self.index, max(0, self.files.count - 1))
                 self.gallery.invalidateThumbnails()
-                if self.files.isEmpty { self.showEmptyFolder() } else { self.displayCurrent() }
+                self.replaceCollection(self.allFiles.filter { $0 != source }, fallbackIndex: self.index)
+                if self.files.isEmpty { self.setGalleryVisible(true) }
             } catch { self.report("Přesun do koše selhal", error.localizedDescription) }
         }
     }
     @objc func restoreFromTrash() {
         guard !exporting, let last = trashHistory.last, window?.attachedSheet == nil else { return }
         stopSlideshow()
-        let sameFolder = clipboardImage == nil && (files.isEmpty ||
-            files.first.map { ImageFolder.canonicalURL($0.deletingLastPathComponent()) } == ImageFolder.canonicalURL(last.original.deletingLastPathComponent()))
+        let sameFolder = collectionID == last.collection || directory == ImageFolder.canonicalURL(last.original.deletingLastPathComponent())
         if sameFolder { restoreLastTrash(switchFolder: false) }
         else {
             prepareToLeave { [weak self] allowed in
@@ -1153,28 +1237,23 @@ extension ViewerWindowController {
             trashHistory.removeLast()
             gallery.invalidateThumbnails()
             if switchFolder {
-                openConfirmed(last.original)
-                edits[last.original] = last.edits
-                savedEdits[last.original] = last.saved
+                openConfirmed([last.original], restoredEdits: last.edits, restoredSaved: last.saved)
             } else {
-                let current = files.indices.contains(index) ? files[index] : last.original
-                files = try ImageFolder.images(beside: last.original)
                 edits[last.original] = last.edits
                 savedEdits[last.original] = last.saved
-                index = files.firstIndex(of: current) ?? files.firstIndex(of: last.original) ?? 0
-                if galleryVisible { gallery.show(files: files, currentIndex: index); updateGallerySelection() }
-                else { displayCurrent() }
+                replaceCollection((allFiles + [last.original]).sorted(by: ImageFolder.namePrecedes))
             }
         } catch { report("Obnovení z koše selhalo", error.localizedDescription) }
     }
-    private func showEmptyFolder() {
-        generation = UUID(); folderGeneration = UUID(); folderQueue.cancelAllOperations(); scanningFolder = false
+    private func clearDetail(message: String) {
+        generation = UUID()
         cancelPreviewWork(); loadingImage = false
         canvas.image = nil; canvas.originalImage = nil; canvas.endComparison()
         currentMetadata = nil; currentSize = nil; copyExifButton.isEnabled = false
-        imageDetails.stringValue = ""; canvas.message = "Ve složce nejsou obrázky"
-        status.stringValue = "Ve složce nejsou obrázky"; infoText.string = ""
-        window?.title = "Image Viewer"
+        imageDetails.stringValue = ""; canvas.message = message
+        status.stringValue = message; infoText.string = ""
+        window?.title = directory?.lastPathComponent ?? "Image Viewer"
+        window?.representedURL = directory
         updateButtons()
     }
 }

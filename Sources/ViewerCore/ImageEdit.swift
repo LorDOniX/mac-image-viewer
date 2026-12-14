@@ -35,14 +35,10 @@ public struct EditableImage {
         if case .crop(let normalized) = edit {
             let rect = normalized.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
             guard !rect.isNull, rect.width > 0, rect.height > 0 else { return nil }
-            let pixels = CGRect(x: rect.minX * width, y: rect.minY * height,
-                                width: rect.width * width, height: rect.height * height).integral
-                .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+            let pixels = CropSelection.pixels(for: rect, in: CGSize(width: width, height: height))
             guard let cropped = bitmap.cropping(to: pixels) else { return nil }
             // Keep actual output dimensions independent of the downsampled preview.
-            let logical = CGRect(x: rect.minX * size.width, y: rect.minY * size.height,
-                                 width: rect.width * size.width, height: rect.height * size.height).integral
-                .intersection(CGRect(origin: .zero, size: size))
+            let logical = CropSelection.pixels(for: rect, in: size)
             return EditableImage(bitmap: cropped, size: logical.size)
         }
         let rotates: Bool

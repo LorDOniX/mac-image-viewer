@@ -36,14 +36,36 @@ public enum ImageFolder {
     }
 
     public static func images(beside url: URL) throws -> [URL] {
-        let url = canonicalURL(url)
+        try images(in: canonicalURL(url).deletingLastPathComponent())
+    }
+
+    public static func images(in directory: URL) throws -> [URL] {
         let files = try FileManager.default.contentsOfDirectory(
-            at: url.deletingLastPathComponent(),
+            at: canonicalURL(directory),
             includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
         )
         return files.filter {
             supports($0) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        }.sorted(by: namePrecedes)
+    }
+
+    public static func namePrecedes(_ left: URL, _ right: URL) -> Bool {
+        let order = left.lastPathComponent.localizedStandardCompare(right.lastPathComponent)
+        return order == .orderedSame ? left.path < right.path : order == .orderedAscending
+    }
+
+    public static func selection(_ inputs: [URL]) throws -> [URL] {
+        var images = Set<URL>()
+        for input in inputs {
+            let url = canonicalURL(input)
+            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+            if values.isDirectory == true {
+                images.formUnion(try self.images(in: url))
+            } else if values.isRegularFile == true, supports(url) {
+                images.insert(url)
+            }
+        }
+        return images.sorted(by: namePrecedes)
     }
 
     // Wrap in both directions so the first and last image are adjacent.

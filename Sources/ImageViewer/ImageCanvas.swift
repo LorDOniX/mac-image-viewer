@@ -31,7 +31,7 @@ final class ImageCanvas: NSView {
     var showInfo: (() -> Void)?
     var edit: ((ImageEdit) -> Void)?
     var viewChanged: (() -> Void)?
-    var dropFile: ((URL) -> Void)?
+    var viewportChanged: ((ImageCanvas) -> Void)?
     var image: NSImage? { didSet { needsDisplay = true } }
     var message = "Otevřete obrázek (⌘O) nebo ho vložte (⌘V)" { didSet { needsDisplay = true } }
     private var scrollTotal: CGFloat = 0
@@ -44,13 +44,28 @@ final class ImageCanvas: NSView {
     private var pan = CGPoint.zero
     private(set) var cropping = false
     private var selection: CGRect?
+    private let aspectPicker = NSPopUpButton()
+    private var movingSelection: CGRect?
     private var dragStart: CGPoint?
     private var panStart = CGPoint.zero
 
     var displayScale: CGFloat {
         guard let image = displayedImage, image.size.width > 0, image.size.height > 0 else { return 1 }
-        return fitToScreen ? min(max(1, bounds.width - 24) / image.size.width,
-                                 max(1, bounds.height - 24) / image.size.height) : manualScale
+        return fitToScreen ? fitScale(for: image) : manualScale
+    }
+
+    private func fitScale(for image: NSImage) -> CGFloat {
+        min(max(1, bounds.width - 24) / image.size.width, max(1, bounds.height - 24) / image.size.height)
+    }
+
+    func matchViewport(of other: ImageCanvas) {
+        guard let image, let source = other.image else { return }
+        fitToScreen = other.fitToScreen
+        manualScale = other.displayScale / other.fitScale(for: source) * fitScale(for: image)
+        let rect = other.imageRect
+        pan = CGPoint(x: (rect.midX - other.bounds.midX) / rect.width * image.size.width * displayScale,
+                      y: (rect.midY - other.bounds.midY) / rect.height * image.size.height * displayScale)
+        needsDisplay = true
     }
 
     private var imageRect: CGRect {
@@ -70,6 +85,7 @@ final class ImageCanvas: NSView {
         cancelCrop()
         needsDisplay = true
         viewChanged?()
+        viewportChanged?(self)
     }
 
     func zoom(by factor: CGFloat) {
@@ -79,6 +95,7 @@ final class ImageCanvas: NSView {
         cancelCrop()
         needsDisplay = true
         viewChanged?()
+        viewportChanged?(self)
     }
 
     func actualSize() { setFit(false, remember: false) }
@@ -94,6 +111,7 @@ final class ImageCanvas: NSView {
 
     func beginCrop() {
         guard image != nil else { return }
+        aspectPicker.isHidden = false
         cropping = true
         selection = nil
         window?.makeFirstResponder(self)
@@ -101,6 +119,8 @@ final class ImageCanvas: NSView {
     }
 
     func cancelCrop() {
+        aspectPicker.isHidden = true
+        movingSelection = nil
         cropping = false
         selection = nil
         dragStart = nil
@@ -108,11 +128,9 @@ final class ImageCanvas: NSView {
     }
 
     func confirmCrop() {
-        guard cropping, let selection, selection.width >= 3, selection.height >= 3 else { NSSound.beep(); return }
-        let rect = imageRect
-        let normalized = CGRect(x: (selection.minX - rect.minX) / rect.width,
-                                y: (rect.maxY - selection.maxY) / rect.height,
-                                width: selection.width / rect.width, height: selection.height / rect.height)
+        guard cropping, let selection, !selection.isEmpty, let size = image?.size else { NSSound.beep(); return }
+        let normalized = CGRect(x: selection.minX / size.width, y: selection.minY / size.height,
+                                width: selection.width / size.width, height: selection.height / size.height)
         cancelCrop()
         edit?(.crop(normalized))
     }
@@ -129,32 +147,60 @@ final class ImageCanvas: NSView {
         fitToScreen = preferences.fitImagesToWindow
         wantsLayer = true
         layer?.masksToBounds = true
-        registerForDraggedTypes([.fileURL])
+        aspectPicker.addItems(withTitles: ["Volný výřez", "1∶1", "4∶3", "16∶9"])
+        aspectPicker.setAccessibilityLabel("Poměr stran výřezu")
+        aspectPicker.target = self
+        aspectPicker.action = #selector(changeAspect)
+        aspectPicker.isHidden = true
+        aspectPicker.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(aspectPicker)
+        NSLayoutConstraint.activate([aspectPicker.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                                     aspectPicker.topAnchor.constraint(equalTo: topAnchor, constant: 12)])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var acceptsFirstResponder: Bool { true }
     override var wantsDefaultClipping: Bool { true }
+    @objc private func changeAspect() {
+        selection = nil
+        movingSelection = nil
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
+    private func pixelPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: (point.x - imageRect.minX) / displayScale, y: (imageRect.maxY - point.y) / displayScale)
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         guard image != nil, imageRect.contains(point) else { return }
         dragStart = point
         panStart = pan
-        if cropping { selection = nil }
+        if cropping {
+            movingSelection = selection.flatMap { $0.contains(pixelPoint(point)) ? $0 : nil }
+            if movingSelection == nil { selection = nil }
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart else { return }
         let point = convert(event.locationInWindow, from: nil)
-        if cropping {
-            selection = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
-                               width: abs(point.x - start.x), height: abs(point.y - start.y))
-                .intersection(imageRect).intersection(bounds)
+        if cropping, let size = image?.size {
+            let startPixel = pixelPoint(start)
+            let endPixel = pixelPoint(point)
+            if let movingSelection {
+                selection = CropSelection.moved(movingSelection, by: CGPoint(x: endPixel.x - startPixel.x, y: endPixel.y - startPixel.y), within: size)
+            } else {
+                selection = CropSelection.rect(from: startPixel, to: endPixel, within: size,
+                                               aspect: CropSelection.Aspect(rawValue: aspectPicker.indexOfSelectedItem) ?? .free)
+            }
         } else if !fitToScreen {
             pan = CGPoint(x: panStart.x + point.x - start.x, y: panStart.y + point.y - start.y)
             // Keep stored pan in the same range as the displayed pan.
             let rect = imageRect
             pan = CGPoint(x: rect.midX - bounds.midX, y: rect.midY - bounds.midY)
+            viewportChanged?(self)
         }
         needsDisplay = true
     }
@@ -187,21 +233,24 @@ final class ImageCanvas: NSView {
         }
         if cropping {
             if let selection, !selection.isEmpty {
+                let drawn = CGRect(x: imageRect.minX + selection.minX * displayScale, y: imageRect.maxY - selection.maxY * displayScale,
+                                   width: selection.width * displayScale, height: selection.height * displayScale)
                 let shade = NSBezierPath(rect: bounds)
-                shade.append(NSBezierPath(rect: selection))
+                shade.append(NSBezierPath(rect: drawn))
                 shade.windingRule = .evenOdd
                 NSColor.black.withAlphaComponent(0.55).setFill()
                 shade.fill()
                 NSColor.white.setStroke()
-                let border = NSBezierPath(rect: selection)
+                let border = NSBezierPath(rect: drawn)
                 border.lineWidth = 1.5
                 border.stroke()
             }
-            let hint = NSAttributedString(string: "Výřez: tažením vyberte oblast · Enter potvrdit · Esc zrušit", attributes: [
+            let dimensions = selection.map { "\(Int($0.width)) × \(Int($0.height)) px · " } ?? ""
+            let hint = NSAttributedString(string: dimensions + "Tažením vyberte nebo posuňte · Enter potvrdit · Esc zrušit", attributes: [
                 .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white,
                 .backgroundColor: NSColor.black.withAlphaComponent(0.8)
             ])
-            hint.draw(at: CGPoint(x: 16, y: bounds.height - 32))
+            hint.draw(at: CGPoint(x: 16, y: 12))
         }
     }
 
@@ -268,11 +317,4 @@ final class ImageCanvas: NSView {
         }
     }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
-              let url = urls.first else { return false }
-        dropFile?(url)
-        return true
-    }
 }

@@ -60,7 +60,7 @@ defaults read cz.romanmakudera.imageviewer
 
 | Akce | Ovládání |
 |---|---|
-| Otevřít | ⌘O, Finder nebo přetažení do okna |
+| Otevřít obrázek, složku nebo více položek | ⌘O, Finder nebo přetažení do okna |
 | Předchozí / další | ← / →, ↑ / ↓ nebo kolečko; mezerník pro další |
 | Galerie složky | Tlačítko Galerie ve spodní liště nebo ⌘G |
 | Celá obrazovka | F nebo ⌃⌘F |
@@ -99,7 +99,13 @@ Panel informací (I / ⌘I) obsahuje tlačítko **Kopírovat EXIF jako JSON**. S
 
 ## Galerie
 
-Tlačítko **Galerie** ve spodní liště (nebo **Zobrazení → Galerie**, ⌘G) zobrazí všechny obrázky aktuální složky v posuvné mřížce, zleva doprava a shora dolů ve stejném přirozeném pořadí jako při procházení detailu. Náhledy se vejdou celé do buněk se zachovaným poměrem stran a orientací podle EXIF; pod nimi je název souboru. Aktuální fotka je zvýrazněná. V běžném režimu se jediným kliknutím, včetně kliknutí na aktuální fotku, galerie zavře a otevře se detail vybraného obrázku. Pro výběr více souborů zapněte **Výběr více**, případně použijte ⌘/⇧ při klikání. Posuvník ve spodní liště mění velikost náhledů a jeho nastavení se pamatuje. Tlačítko **Operace…** pracuje s aktuálním výběrem; ⌘A označí všechny obrázky. Esc nebo opětovné stisknutí Galerie vrátí předchozí detail. Šipky v galerii vybírají položku, Enter ji otevře. Šipky vlevo/vpravo přecházejí cyklicky mezi první a poslední položkou.
+Přetáhněte složku nebo skupinu fotek z Finderu do okna či na ikonu aplikace. Stejný výběr umožňuje **⌘O**. Složka se otevře jako galerie obrázků přímo v ní. Při otevření několika souborů galerie a šipky procházejí jen vybrané fotky. Při otevření jednoho obrázku se rovnou zobrazí detail a šipkami dál procházíte jeho složku.
+
+Do pole **Hledat podle názvu** napište libovolnou část názvu. Vedle něj můžete změnit řazení podle názvu, data pořízení z EXIF (od nejnovějšího) nebo velikosti souboru (od největšího). Fotky bez dostupného data se při řazení podle pořízení zobrazí na konci. Filtr i pořadí platí pro šipky v detailu a prezentaci. Vymazáním hledání se vrátíte ke všem obrázkům v otevřeném výběru.
+
+Zapněte **Výběr více**, označte dvě fotky a klikněte na **Porovnat dvě fotky**. Zobrazí se vedle sebe včetně jejich aktuálních úprav. Gesto přiblížení, tlačítka **+ / −** nebo **⌘ + kolečko** zvětšují obě fotky společně. Tažením po zvětšené fotce posunete pohled na obou stranách. Tlačítko **Hotovo** nebo **Esc** vás vrátí k označené dvojici.
+
+Tlačítko **Galerie** ve spodní liště (nebo **Zobrazení → Galerie**, ⌘G) zobrazí obrázky aktuální složky nebo otevřeného výběru v posuvné mřížce. Náhledy se vejdou celé do buněk se zachovaným poměrem stran a orientací podle EXIF; pod nimi je název souboru. Aktuální fotka je zvýrazněná. V běžném režimu se jediným kliknutím, včetně kliknutí na aktuální fotku, galerie zavře a otevře se detail vybraného obrázku. Pro výběr více souborů zapněte **Výběr více**, případně použijte ⌘/⇧ při klikání. Posuvník ve spodní liště mění velikost náhledů a jeho nastavení se pamatuje. Tlačítko **Operace…** pracuje s aktuálním výběrem; ⌘A označí všechny obrázky. Esc nebo opětovné stisknutí Galerie vrátí předchozí detail. Šipky v galerii vybírají položku, Enter ji otevře. Šipky vlevo/vpravo přecházejí cyklicky mezi první a poslední položkou.
 
 Náhledy se načítají na pozadí při zobrazení položek. Používají paměťovou cache do 64 MB a diskovou cache v `~/Library/Caches/cz.romanmakudera.imageviewer/Thumbnails-v1` s průběžným promazáváním směrem k limitu 256 MB. Disková cache funguje i po restartu aplikace a změna velikosti nebo času úpravy původního souboru ji zneplatní. Galerie ukazuje soubory na disku; neuložené úpravy zůstávají uchované pro jejich detail. Poškozený obrázek dostane zástupnou ikonu a zůstane možné otevřít jeho detail.
 
@@ -109,7 +115,7 @@ Náhledy se načítají na pozadí při zobrazení položek. Používají pamě�
 
 Stavová lišta zobrazuje **aktuální šířku × výšku v pixelech** po provedených úpravách a **typ otevřeného souboru**, např. `1920 × 1080 px · JPEG`. Rozměry reagují na změnu velikosti, rotaci, výřez, Zpět i obnovení originálu; zoom je neovlivňuje. Typ se určuje podle obsahu, nikoli jen přípony. Při uložení kopie zůstává otevřený původní soubor, takže lišta dál uvádí jeho typ.
 
-Menu **Úpravy** obsahuje rotace o 90°, vodorovné a svislé převrácení a obdélníkový výřez. Výřez funguje i při zoomu a posunu. Vyberte oblast tažením a stiskněte Enter, případně použijte **Úpravy → Potvrdit výřez**. Esc výběr zruší. Příkaz **Zpět – poslední úprava** vrátí poslední krok; **Obnovit původní obrázek** zruší všechny úpravy aktuální fotky.
+Menu **Úpravy** obsahuje rotace o 90°, vodorovné a svislé převrácení a obdélníkový výřez. Výřez funguje i při zoomu a posunu. V levém horním rohu vyberte volný poměr, 1∶1, 4∶3 nebo 16∶9. Při tažení vidíte výsledné rozměry v pixelech. Tažením uvnitř výběru jej můžete posunout. Pro potvrzení stiskněte Enter, případně použijte **Úpravy → Potvrdit výřez**. Esc výběr zruší. Příkaz **Zpět – poslední úprava** vrátí poslední krok; **Obnovit původní obrázek** zruší všechny úpravy aktuální fotky.
 
 Úpravy se zachovávají při procházení aktuálně otevřené složky. Při otevření jiného souboru, zavření okna nebo ukončení aplikace se při neuložených úpravách zobrazí nabídka **Uložit vše…**, **Zahodit změny**, **Zrušit**. Uložení všech změn otevře dialog hromadných operací s volbou cílové složky; při zrušení nebo chybě exportu se původní akce neprovede. EXIF panel nadále zobrazuje metadata původního souboru. Pro rychlé zobrazení se nejprve použije menší náhled nebo vložený náhled z fotografie. Následně se doostří podle velikosti okna a Retina displeje. Při ručním zoomu se bez vymazání zobrazené fotky načte detail do 6000 px na delší straně. Zoom nad toto rozlišení zvětšuje náhled; export nadále pracuje s plným originálem.
 
@@ -137,7 +143,7 @@ Pravé tlačítko nad obrázkem nabízí **Zobrazit ve Finderu**, **Kopírovat c
 
 ## Dávkové operace
 
-V galerii zapněte **Výběr více** a označte obrázky. **Vybrat vše** ve spodní liště nebo **⌘A** označí celou složku. **Operace…** ve spodní liště, kontextové menu **Operace s výběrem…** nebo **Soubor → Operace s vybranými…** otevře společný dialog:
+V galerii zapněte **Výběr více** a označte obrázky. **Vybrat vše** ve spodní liště nebo **⌘A** v mřížce označí všechny zobrazené obrázky. **Operace…** ve spodní liště, kontextové menu **Operace s výběrem…** nebo **Soubor → Operace s vybranými…** otevře společný dialog:
 
 - **Změnit rozměry:** šířka a výška v pixelech. Se zachováním poměru stran se obrázky vejdou do zadaného obdélníku; bez něj se použijí oba rozměry nezávisle. Výchozí **Pouze zmenšit** zabrání zvětšení menších fotek.
 - **Rotace:** bez otočení, doleva/doprava o 90° nebo o 180°. Použije se na všechny vybrané obrázky před změnou rozměrů.

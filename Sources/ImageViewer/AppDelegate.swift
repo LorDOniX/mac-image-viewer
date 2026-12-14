@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate(ignoringOtherApps: true)
         // Also support launching the executable directly with a file argument.
         if let path = CommandLine.arguments.dropFirst().first, !path.hasPrefix("-") {
-            viewer.open(URL(fileURLWithPath: path))
+            viewer.open(CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0) })
         }
     }
 
@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func application(_ sender: NSApplication, open urls: [URL]) {
         ensureWindow()
-        if let url = urls.first { viewer.open(url) }
+        viewer.open(urls)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(appItem)
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "Soubor")
-        let open = fileMenu.addItem(withTitle: "Otevřít obrázek…", action: #selector(openFile), keyEquivalent: "o")
+        let open = fileMenu.addItem(withTitle: "Otevřít obrázky nebo složku…", action: #selector(openFile), keyEquivalent: "o")
         open.target = self
         let save = fileMenu.addItem(withTitle: "Uložit jako…", action: #selector(ViewerWindowController.saveAs), keyEquivalent: "s")
         save.target = viewer
